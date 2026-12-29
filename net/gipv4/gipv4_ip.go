@@ -9,10 +9,9 @@ package gipv4
 
 import (
 	"net"
-	"strconv"
+	"net/netip"
 	"strings"
 
-	"github.com/donetkit/gtool/errors/gcode"
 	"github.com/donetkit/gtool/errors/gerror"
 )
 
@@ -117,31 +116,6 @@ func GetIntranetIpArray() (ips []string, err error) {
 // B: 172.16.0.0--172.31.255.255
 // C: 192.168.0.0--192.168.255.255
 func IsIntranet(ip string) bool {
-	if ip == "127.0.0.1" {
-		return true
-	}
-	array := strings.Split(ip, ".")
-	if len(array) != 4 {
-		return false
-	}
-	// A
-	if array[0] == "10" || (array[0] == "192" && array[1] == "168") {
-		return true
-	}
-	// C
-	if array[0] == "192" && array[1] == "168" {
-		return true
-	}
-	// B
-	if array[0] == "172" {
-		second, err := strconv.ParseInt(array[1], 10, 64)
-		if err != nil {
-			err = gerror.WrapCodef(gcode.CodeInvalidParameter, err, `strconv.ParseInt failed for string "%s"`, array[1])
-			return false
-		}
-		if second >= 16 && second <= 31 {
-			return true
-		}
-	}
-	return false
+	addr, err := netip.ParseAddr(ip)
+	return err == nil && addr.Is4() && (ip == "127.0.0.1" || addr.IsPrivate())
 }

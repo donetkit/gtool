@@ -10,8 +10,7 @@ package rwmutex
 import "sync"
 
 // RWMutex is a sync.RWMutex with a switch for concurrent safe feature.
-// If its attribute *sync.RWMutex is not nil, it means it's in concurrent safety usage.
-// Its attribute *sync.RWMutex is nil in default, which makes this struct mush lightweight.
+// Copies share the same underlying lock. The zero value disables locking.
 type RWMutex struct {
 	*sync.RWMutex
 }
@@ -36,13 +35,13 @@ func Create(safe ...bool) RWMutex {
 }
 
 // IsSafe checks and returns whether current mutex is in concurrent-safe usage.
-func (mu *RWMutex) IsSafe() bool {
+func (mu RWMutex) IsSafe() bool {
 	return mu.RWMutex != nil
 }
 
 // Lock locks mutex for writing.
 // It does nothing if it is not in concurrent-safe usage.
-func (mu *RWMutex) Lock() {
+func (mu RWMutex) Lock() {
 	if mu.RWMutex != nil {
 		mu.RWMutex.Lock()
 	}
@@ -50,7 +49,7 @@ func (mu *RWMutex) Lock() {
 
 // Unlock unlocks mutex for writing.
 // It does nothing if it is not in concurrent-safe usage.
-func (mu *RWMutex) Unlock() {
+func (mu RWMutex) Unlock() {
 	if mu.RWMutex != nil {
 		mu.RWMutex.Unlock()
 	}
@@ -58,7 +57,7 @@ func (mu *RWMutex) Unlock() {
 
 // RLock locks mutex for reading.
 // It does nothing if it is not in concurrent-safe usage.
-func (mu *RWMutex) RLock() {
+func (mu RWMutex) RLock() {
 	if mu.RWMutex != nil {
 		mu.RWMutex.RLock()
 	}
@@ -66,7 +65,7 @@ func (mu *RWMutex) RLock() {
 
 // RUnlock unlocks mutex for reading.
 // It does nothing if it is not in concurrent-safe usage.
-func (mu *RWMutex) RUnlock() {
+func (mu RWMutex) RUnlock() {
 	if mu.RWMutex != nil {
 		mu.RWMutex.RUnlock()
 	}

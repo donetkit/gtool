@@ -93,7 +93,9 @@ func (m *ListMap) IteratorDesc(f func(key interface{}, value interface{}) bool) 
 
 // Clone returns a new link map with copy of current map data.
 func (m *ListMap) Clone(safe ...bool) *ListMap {
-	return NewListMapFrom(m.Map(), safe...)
+	clone := NewListMap(safe...)
+	m.IteratorAsc(func(k, v any) bool { clone.Set(k, v); return true })
+	return clone
 }
 
 // Clear deletes all data of the map, it will remake a new underlying data map.
@@ -259,7 +261,7 @@ func (m *ListMap) Pops(size int) map[interface{}]interface{} {
 	if size > len(m.data) || size == -1 {
 		size = len(m.data)
 	}
-	if size == 0 {
+	if size <= 0 {
 		return nil
 	}
 	index := 0
@@ -286,7 +288,7 @@ func (m *ListMap) Pops(size int) map[interface{}]interface{} {
 // and its return value will be set to the map with `key`.
 //
 // It returns value with given `key`.
-func (m *ListMap) doSetWithLockCheck(key interface{}, value interface{}) interface{} {
+func (m *ListMap) doSetWithLockCheck(key interface{}, value interface{}) (interface{}, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.data == nil {
@@ -294,7 +296,7 @@ func (m *ListMap) doSetWithLockCheck(key interface{}, value interface{}) interfa
 		m.list = glist.New()
 	}
 	if e, ok := m.data[key]; ok {
-		return e.Value.(*gListMapNode).value
+		return e.Value.(*gListMapNode).value, false
 	}
 	if f, ok := value.(func() interface{}); ok {
 		value = f()
@@ -302,14 +304,15 @@ func (m *ListMap) doSetWithLockCheck(key interface{}, value interface{}) interfa
 	if value != nil {
 		m.data[key] = m.list.PushBack(&gListMapNode{key, value})
 	}
-	return value
+	return value, value != nil
 }
 
 // GetOrSet returns the value by key,
 // or sets value with given `value` if it does not exist and then returns this value.
 func (m *ListMap) GetOrSet(key interface{}, value interface{}) interface{} {
 	if v, ok := m.Search(key); !ok {
-		return m.doSetWithLockCheck(key, value)
+		result, _ := m.doSetWithLockCheck(key, value)
+		return result
 	} else {
 		return v
 	}
@@ -320,7 +323,8 @@ func (m *ListMap) GetOrSet(key interface{}, value interface{}) interface{} {
 // and then returns this value.
 func (m *ListMap) GetOrSetFunc(key interface{}, f func() interface{}) interface{} {
 	if v, ok := m.Search(key); !ok {
-		return m.doSetWithLockCheck(key, f())
+		result, _ := m.doSetWithLockCheck(key, f())
+		return result
 	} else {
 		return v
 	}
@@ -334,7 +338,8 @@ func (m *ListMap) GetOrSetFunc(key interface{}, f func() interface{}) interface{
 // with mutex.Lock of the map.
 func (m *ListMap) GetOrSetFuncLock(key interface{}, f func() interface{}) interface{} {
 	if v, ok := m.Search(key); !ok {
-		return m.doSetWithLockCheck(key, f)
+		result, _ := m.doSetWithLockCheck(key, f)
+		return result
 	} else {
 		return v
 	}
@@ -368,8 +373,8 @@ func (m *ListMap) GetVarOrSetFuncLock(key interface{}, f func() interface{}) *gv
 // It returns false if `key` exists, and `value` would be ignored.
 func (m *ListMap) SetIfNotExist(key interface{}, value interface{}) bool {
 	if !m.Contains(key) {
-		m.doSetWithLockCheck(key, value)
-		return true
+		_, inserted := m.doSetWithLockCheck(key, value)
+		return inserted
 	}
 	return false
 }
@@ -378,8 +383,8 @@ func (m *ListMap) SetIfNotExist(key interface{}, value interface{}) bool {
 // It returns false if `key` exists, and `value` would be ignored.
 func (m *ListMap) SetIfNotExistFunc(key interface{}, f func() interface{}) bool {
 	if !m.Contains(key) {
-		m.doSetWithLockCheck(key, f())
-		return true
+		_, inserted := m.doSetWithLockCheck(key, f())
+		return inserted
 	}
 	return false
 }
@@ -391,8 +396,8 @@ func (m *ListMap) SetIfNotExistFunc(key interface{}, f func() interface{}) bool 
 // it executes function `f` with mutex.Lock of the map.
 func (m *ListMap) SetIfNotExistFuncLock(key interface{}, f func() interface{}) bool {
 	if !m.Contains(key) {
-		m.doSetWithLockCheck(key, f)
-		return true
+		_, inserted := m.doSetWithLockCheck(key, f)
+		return inserted
 	}
 	return false
 }
@@ -498,26 +503,11 @@ func (m *ListMap) Flip() {
 // Merge merges two link maps.
 // The `other` map will be merged into the map `m`.
 func (m *ListMap) Merge(other *ListMap) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.data == nil {
-		m.data = make(map[interface{}]*glist.Element)
-		m.list = glist.New()
+	if m == other {
+		return
 	}
-	if other != m {
-		other.mu.RLock()
-		defer other.mu.RUnlock()
-	}
-	var node *gListMapNode
-	other.list.IteratorAsc(func(e *glist.Element) bool {
-		node = e.Value.(*gListMapNode)
-		if e, ok := m.data[node.key]; !ok {
-			m.data[node.key] = m.list.PushBack(&gListMapNode{node.key, node.value})
-		} else {
-			e.Value = &gListMapNode{node.key, node.value}
-		}
-		return true
-	})
+	copy := other.Clone()
+	copy.IteratorAsc(func(k, v any) bool { m.Set(k, v); return true })
 }
 
 // String returns the map as a string.

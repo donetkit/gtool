@@ -8,9 +8,8 @@ package garray
 
 import (
 	"bytes"
-	"fmt"
 	"math"
-	"sort"
+	"slices"
 
 	"github.com/donetkit/gtool/internal/deepcopy"
 	"github.com/donetkit/gtool/internal/empty"
@@ -58,14 +57,9 @@ func NewSortedArraySize(cap int, comparator func(a, b interface{}) int, safe ...
 // NewSortedArrayRange creates and returns a array by a range from `start` to `end`
 // with step value `step`.
 func NewSortedArrayRange(start, end, step int, comparator func(a, b interface{}) int, safe ...bool) *SortedArray {
-	if step == 0 {
-		panic(fmt.Sprintf(`invalid step value: %d`, step))
-	}
-	slice := make([]interface{}, (end-start+1)/step)
-	index := 0
-	for i := start; i <= end; i += step {
-		slice[index] = i
-		index++
+	slice := make([]interface{}, rangeLen(start, end, step))
+	for i := range slice {
+		slice[i] = start + i*step
 	}
 	return NewSortedArrayFrom(slice, comparator, safe...)
 }
@@ -76,9 +70,7 @@ func NewSortedArrayRange(start, end, step int, comparator func(a, b interface{})
 func NewSortedArrayFrom(array []interface{}, comparator func(a, b interface{}) int, safe ...bool) *SortedArray {
 	a := NewSortedArraySize(0, comparator, safe...)
 	a.array = array
-	sort.Slice(a.array, func(i, j int) bool {
-		return a.getComparator()(a.array[i], a.array[j]) < 0
-	})
+	a.sortLocked()
 	return a
 }
 
@@ -103,9 +95,7 @@ func (a *SortedArray) SetArray(array []interface{}) *SortedArray {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.array = array
-	sort.Slice(a.array, func(i, j int) bool {
-		return a.getComparator()(a.array[i], a.array[j]) < 0
-	})
+	a.sortLocked()
 	return a
 }
 
@@ -115,9 +105,7 @@ func (a *SortedArray) SetComparator(comparator func(a, b interface{}) int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.comparator = comparator
-	sort.Slice(a.array, func(i, j int) bool {
-		return a.getComparator()(a.array[i], a.array[j]) < 0
-	})
+	a.sortLocked()
 }
 
 // Sort sorts the array in increasing order.
@@ -126,9 +114,7 @@ func (a *SortedArray) SetComparator(comparator func(a, b interface{}) int) {
 func (a *SortedArray) Sort() *SortedArray {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	sort.Slice(a.array, func(i, j int) bool {
-		return a.getComparator()(a.array[i], a.array[j]) < 0
-	})
+	a.sortLocked()
 	return a
 }
 
@@ -207,9 +193,11 @@ func (a *SortedArray) doRemoveWithoutLock(index int) (value interface{}, found b
 // RemoveValue removes an item by value.
 // It returns true if value is found in the array, or else false if not found.
 func (a *SortedArray) RemoveValue(value interface{}) bool {
-	if i := a.Search(value); i != -1 {
-		a.Remove(i)
-		return true
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if i, cmp := a.binSearch(value, false); cmp == 0 {
+		_, removed := a.doRemoveWithoutLock(i)
+		return removed
 	}
 	return false
 }
@@ -275,10 +263,10 @@ func (a *SortedArray) PopLefts(size int) []interface{} {
 	}
 	if size >= len(a.array) {
 		array := a.array
-		a.array = a.array[:0]
+		a.array = a.array[:0:0]
 		return array
 	}
-	value := a.array[0:size]
+	value := a.array[0:size:size]
 	a.array = a.array[size:]
 	return value
 }
@@ -293,11 +281,11 @@ func (a *SortedArray) PopRights(size int) []interface{} {
 	index := len(a.array) - size
 	if index <= 0 {
 		array := a.array
-		a.array = a.array[:0]
+		a.array = a.array[:0:0]
 		return array
 	}
 	value := a.array[index:]
-	a.array = a.array[:index]
+	a.array = a.array[:index:index]
 	return value
 }
 
@@ -315,7 +303,7 @@ func (a *SortedArray) Range(start int, end ...int) []interface{} {
 	if len(end) > 0 && end[0] < offsetEnd {
 		offsetEnd = end[0]
 	}
-	if start > offsetEnd {
+	if offsetEnd < 0 || start > offsetEnd {
 		return nil
 	}
 	if start < 0 {
@@ -367,11 +355,8 @@ func (a *SortedArray) SubSlice(offset int, length ...int) []interface{} {
 			return nil
 		}
 	}
+	size = min(size, len(a.array)-offset)
 	end := offset + size
-	if end > len(a.array) {
-		end = len(a.array)
-		size = len(a.array) - offset
-	}
 	if a.mu.IsSafe() {
 		s := make([]interface{}, size)
 		copy(s, a.array[offset:])
@@ -470,10 +455,11 @@ func (a *SortedArray) binSearch(value interface{}, lock bool) (index int, result
 // which means it does not contain any repeated items.
 // It also do unique check, remove all repeated items.
 func (a *SortedArray) SetUnique(unique bool) *SortedArray {
-	oldUnique := a.unique
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.unique = unique
-	if unique && oldUnique != unique {
-		a.Unique()
+	if unique {
+		a.compactLocked()
 	}
 	return a
 }
@@ -482,6 +468,17 @@ func (a *SortedArray) SetUnique(unique bool) *SortedArray {
 func (a *SortedArray) Unique() *SortedArray {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.compactLocked()
+}
+
+func (a *SortedArray) sortLocked() {
+	slices.SortFunc(a.array, a.getComparator())
+	if a.unique {
+		a.compactLocked()
+	}
+}
+
+func (a *SortedArray) compactLocked() *SortedArray {
 	if len(a.array) == 0 {
 		return a
 	}
@@ -502,10 +499,9 @@ func (a *SortedArray) Unique() *SortedArray {
 // Clone returns a new array, which is a copy of current array.
 func (a *SortedArray) Clone() (newArray *SortedArray) {
 	a.mu.RLock()
-	array := make([]interface{}, len(a.array))
-	copy(array, a.array)
-	a.mu.RUnlock()
-	return NewSortedArrayFrom(array, a.comparator, a.mu.IsSafe())
+	defer a.mu.RUnlock()
+	array := slices.Clone(a.array)
+	return &SortedArray{mu: rwmutex.Create(a.mu.IsSafe()), array: array, unique: a.unique, comparator: a.comparator}
 }
 
 // Clear deletes all items of current array.
@@ -524,9 +520,7 @@ func (a *SortedArray) LockFunc(f func(array []interface{})) *SortedArray {
 	defer a.mu.Unlock()
 
 	// Keep the array always sorted.
-	defer sort.Slice(a.array, func(i, j int) bool {
-		return a.getComparator()(a.array[i], a.array[j]) < 0
-	})
+	defer a.sortLocked()
 
 	f(a.array)
 	return a
@@ -565,7 +559,11 @@ func (a *SortedArray) Chunk(size int) [][]interface{} {
 		if end > length {
 			end = length
 		}
-		n = append(n, a.array[i*size:end])
+		chunk := a.array[i*size : end : end]
+		if a.mu.IsSafe() {
+			chunk = slices.Clone(chunk)
+		}
+		n = append(n, chunk)
 		i++
 	}
 	return n
@@ -688,42 +686,39 @@ func (a SortedArray) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON implements the interface UnmarshalJSON for json.Unmarshal.
 // Note that the comparator is set as string comparator in default.
 func (a *SortedArray) UnmarshalJSON(b []byte) error {
-	if a.comparator == nil {
-		a.array = make([]interface{}, 0)
-		a.comparator = gutil.ComparatorString
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := json.UnmarshalUseNumber(b, &a.array); err != nil {
+	if a.comparator == nil {
+		a.comparator = gutil.ComparatorString
+	}
+	var decoded []interface{}
+	if err := json.UnmarshalUseNumber(b, &decoded); err != nil {
 		return err
 	}
-	if a.comparator != nil && a.array != nil {
-		sort.Slice(a.array, func(i, j int) bool {
-			return a.comparator(a.array[i], a.array[j]) < 0
-		})
-	}
+	a.array = decoded
+	a.sortLocked()
 	return nil
 }
 
 // UnmarshalValue is an interface implement which sets any type of value for array.
 // Note that the comparator is set as string comparator in default.
 func (a *SortedArray) UnmarshalValue(value interface{}) (err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.comparator == nil {
 		a.comparator = gutil.ComparatorString
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	switch value.(type) {
 	case string, []byte:
-		err = json.UnmarshalUseNumber(gconv.Bytes(value), &a.array)
+		var decoded []interface{}
+		if err = json.UnmarshalUseNumber(gconv.Bytes(value), &decoded); err != nil {
+			return err
+		}
+		a.array = decoded
 	default:
 		a.array = gconv.SliceAny(value)
 	}
-	if a.comparator != nil && a.array != nil {
-		sort.Slice(a.array, func(i, j int) bool {
-			return a.comparator(a.array[i], a.array[j]) < 0
-		})
-	}
+	a.sortLocked()
 	return err
 }
 
@@ -775,9 +770,7 @@ func (a *SortedArray) Walk(f func(value interface{}) interface{}) *SortedArray {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	// Keep the array always sorted.
-	defer sort.Slice(a.array, func(i, j int) bool {
-		return a.getComparator()(a.array[i], a.array[j]) < 0
-	})
+	defer a.sortLocked()
 	for i, v := range a.array {
 		a.array[i] = f(v)
 	}
@@ -809,5 +802,5 @@ func (a *SortedArray) DeepCopy() interface{} {
 	for i, v := range a.array {
 		newSlice[i] = deepcopy.Copy(v)
 	}
-	return NewSortedArrayFrom(newSlice, a.comparator, a.mu.IsSafe())
+	return &SortedArray{mu: rwmutex.Create(a.mu.IsSafe()), array: newSlice, unique: a.unique, comparator: a.comparator}
 }

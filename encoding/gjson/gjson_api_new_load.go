@@ -8,7 +8,9 @@ package gjson
 
 import (
 	"bytes"
+	"os"
 	"reflect"
+	"strings"
 
 	"github.com/donetkit/gtool/encoding/gini"
 	"github.com/donetkit/gtool/encoding/gproperties"
@@ -107,12 +109,16 @@ func Load(path string, safe ...bool) (*Json, error) {
 		path = p
 	}
 	options := Options{
-		Type: gfile.Ext(path),
+		Type: strings.ToLower(gfile.Ext(path)),
 	}
 	if len(safe) > 0 && safe[0] {
 		options.Safe = true
 	}
-	return doLoadContentWithOptions(gfile.GetBytesWithCache(path), options)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return doLoadContentWithOptions(data, options)
 }
 
 // LoadWithOptions creates a Json object from given JSON format content and options.
@@ -190,11 +196,7 @@ func LoadProperties(data interface{}, safe ...bool) (*Json, error) {
 // automatically, supporting data content type as follows:
 // JSON, XML, INI, YAML and TOML.
 func LoadContent(data interface{}, safe ...bool) (*Json, error) {
-	content := gconv.Bytes(data)
-	if len(content) == 0 {
-		return New(nil, safe...), nil
-	}
-	return LoadContentType(checkDataType(content), content, safe...)
+	return LoadContentType("", data, safe...)
 }
 
 // LoadContentType creates a Json object from given type and content,
@@ -202,13 +204,6 @@ func LoadContent(data interface{}, safe ...bool) (*Json, error) {
 // JSON, XML, INI, YAML and TOML.
 func LoadContentType(dataType string, data interface{}, safe ...bool) (*Json, error) {
 	content := gconv.Bytes(data)
-	if len(content) == 0 {
-		return New(nil, safe...), nil
-	}
-	// ignore UTF8-BOM
-	if content[0] == 0xEF && content[1] == 0xBB && content[2] == 0xBF {
-		content = content[3:]
-	}
 	options := Options{
 		Type:      dataType,
 		StrNumber: true,
@@ -243,29 +238,10 @@ func IsValidDataType(dataType string) bool {
 }
 
 func loadContentWithOptions(data interface{}, options Options) (*Json, error) {
-	content := gconv.Bytes(data)
-	if len(content) == 0 {
-		return NewWithOptions(nil, options), nil
-	}
-	if options.Type == "" {
-		options.Type = checkDataType(content)
-	}
-	return loadContentTypeWithOptions(content, options)
+	return doLoadContentWithOptions(gconv.Bytes(data), options)
 }
 
-func loadContentTypeWithOptions(data interface{}, options Options) (*Json, error) {
-	content := gconv.Bytes(data)
-	if len(content) == 0 {
-		return NewWithOptions(nil, options), nil
-	}
-	// ignore UTF8-BOM
-	if content[0] == 0xEF && content[1] == 0xBB && content[2] == 0xBF {
-		content = content[3:]
-	}
-	return doLoadContentWithOptions(content, options)
-}
-
-// doLoadContent creates a Json object from given content.
+// doLoadContentWithOptions creates a Json object from given content.
 // It supports data content type as follows:
 // JSON, XML, INI, YAML and TOML.
 func doLoadContentWithOptions(data []byte, options Options) (*Json, error) {
@@ -273,6 +249,7 @@ func doLoadContentWithOptions(data []byte, options Options) (*Json, error) {
 		err    error
 		result interface{}
 	)
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	if len(data) == 0 {
 		return NewWithOptions(nil, options), nil
 	}

@@ -76,11 +76,10 @@ func ToJson(content []byte) ([]byte, error) {
 		return nil, err
 	}
 	mv, err := mxj.NewMapXml(res)
-	if err == nil {
-		err = gerror.Wrapf(err, `mxj.NewMapXml failed`)
-		return mv.Json()
+	if err != nil {
+		return nil, gerror.Wrapf(err, `mxj.NewMapXml failed`)
 	}
-	return nil, err
+	return mv.Json()
 }
 
 // convert does convert the encoding of given XML content from XML root tag into UTF-8 encoding content.

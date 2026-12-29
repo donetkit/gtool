@@ -31,7 +31,6 @@ func (err *Error) Stack() string {
 				loop = e
 			} else {
 				buffer.WriteString(fmt.Sprintf("%d. %s\n", index, loop.error.Error()))
-				index++
 				break
 			}
 		} else {

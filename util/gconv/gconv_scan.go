@@ -31,13 +31,15 @@ func Scan(params interface{}, pointer interface{}, mapping ...map[string]string)
 	)
 	if v, ok := pointer.(reflect.Value); ok {
 		pointerValue = v
-		pointerType = v.Type()
+		if v.IsValid() {
+			pointerType = v.Type()
+		}
 	} else {
 		pointerValue = reflect.ValueOf(pointer)
 		pointerType = reflect.TypeOf(pointer) // Do not use pointerValue.Type() as pointerValue might be zero.
 	}
 
-	if pointerType == nil {
+	if pointerType == nil || (pointerValue.Kind() == reflect.Ptr && pointerValue.IsNil()) {
 		return gerror.NewCode(gcode.CodeInvalidParameter, "parameter pointer should not be nil")
 	}
 	pointerKind = pointerType.Kind()
@@ -45,7 +47,6 @@ func Scan(params interface{}, pointer interface{}, mapping ...map[string]string)
 		if pointerValue.CanAddr() {
 			pointerValue = pointerValue.Addr()
 			pointerType = pointerValue.Type()
-			pointerKind = pointerType.Kind()
 		} else {
 			return gerror.NewCodef(
 				gcode.CodeInvalidParameter,
@@ -60,8 +61,11 @@ func Scan(params interface{}, pointer interface{}, mapping ...map[string]string)
 		paramsValue reflect.Value
 	)
 	if v, ok := params.(reflect.Value); ok {
+		if !v.IsValid() {
+			return gerror.NewCode(gcode.CodeInvalidParameter, "invalid source value")
+		}
 		paramsValue = v
-		paramsType = paramsValue.Type()
+		paramsType = v.Type()
 	} else {
 		paramsValue = reflect.ValueOf(params)
 		paramsType = reflect.TypeOf(params) // Do not use paramsValue.Type() as paramsValue might be zero.
@@ -112,25 +116,30 @@ func Scan(params interface{}, pointer interface{}, mapping ...map[string]string)
 // Note that the parameter `structSlicePointer` should be type of *[]struct/*[]*struct.
 //
 // Usage example 1: Normal attribute struct relation:
-// type EntityUser struct {
-// 	   Uid  int
-// 	   Name string
-// }
-// type EntityUserDetail struct {
-// 	   Uid     int
-// 	   Address string
-// }
-// type EntityUserScores struct {
-// 	   Id     int
-// 	   Uid    int
-// 	   Score  int
-// 	   Course string
-// }
-// type Entity struct {
-//     User       *EntityUser
-// 	   UserDetail *EntityUserDetail
-// 	   UserScores []*EntityUserScores
-// }
+//
+//	type EntityUser struct {
+//		   Uid  int
+//		   Name string
+//	}
+//
+//	type EntityUserDetail struct {
+//		   Uid     int
+//		   Address string
+//	}
+//
+//	type EntityUserScores struct {
+//		   Id     int
+//		   Uid    int
+//		   Score  int
+//		   Course string
+//	}
+//
+//	type Entity struct {
+//	    User       *EntityUser
+//		   UserDetail *EntityUserDetail
+//		   UserScores []*EntityUserScores
+//	}
+//
 // var users []*Entity
 // ScanList(records, &users, "User")
 // ScanList(records, &users, "User", "uid")
@@ -138,32 +147,34 @@ func Scan(params interface{}, pointer interface{}, mapping ...map[string]string)
 // ScanList(records, &users, "UserScores", "User", "uid:Uid")
 // ScanList(records, &users, "UserScores", "User", "uid")
 //
-//
 // Usage example 2: Embedded attribute struct relation:
-// type EntityUser struct {
-// 	   Uid  int
-// 	   Name string
-// }
-// type EntityUserDetail struct {
-// 	   Uid     int
-// 	   Address string
-// }
-// type EntityUserScores struct {
-// 	   Id    int
-// 	   Uid   int
-// 	   Score int
-// }
-// type Entity struct {
-// 	   EntityUser
-// 	   UserDetail EntityUserDetail
-// 	   UserScores []EntityUserScores
-// }
+//
+//	type EntityUser struct {
+//		   Uid  int
+//		   Name string
+//	}
+//
+//	type EntityUserDetail struct {
+//		   Uid     int
+//		   Address string
+//	}
+//
+//	type EntityUserScores struct {
+//		   Id    int
+//		   Uid   int
+//		   Score int
+//	}
+//
+//	type Entity struct {
+//		   EntityUser
+//		   UserDetail EntityUserDetail
+//		   UserScores []EntityUserScores
+//	}
 //
 // var users []*Entity
 // ScanList(records, &users)
 // ScanList(records, &users, "UserDetail", "uid")
 // ScanList(records, &users, "UserScores", "uid")
-//
 //
 // The parameters "User/UserDetail/UserScores" in the example codes specify the target attribute struct
 // that current result will be bound to.
@@ -360,8 +371,6 @@ func doScanList(structSlice interface{}, structSlicePointer interface{}, bindToA
 				arrayElemValue = reflect.New(arrayItemType.Elem()).Elem()
 				arrayValue.Index(i).Set(arrayElemValue.Addr())
 			}
-		} else {
-			// Like: []Entity
 		}
 		bindToAttrValue = arrayElemValue.FieldByName(bindToAttrName)
 		if relationAttrName != "" {

@@ -41,6 +41,7 @@ func (r *RingBuffer[T]) Read() (T, error) {
 	}
 
 	v := r.buf[r.r]
+	r.buf[r.r] = t // Release references held by the consumed slot.
 	r.r++
 	if r.r == r.size {
 		r.r = 0

@@ -162,11 +162,11 @@ func (tree *RedBlackTree) Get(key interface{}) (value interface{}) {
 // and its return value will be set to the map with `key`.
 //
 // It returns value with given `key`.
-func (tree *RedBlackTree) doSetWithLockCheck(key interface{}, value interface{}) interface{} {
+func (tree *RedBlackTree) doSetWithLockCheck(key interface{}, value interface{}) (interface{}, bool) {
 	tree.mu.Lock()
 	defer tree.mu.Unlock()
 	if node, found := tree.doSearch(key); found {
-		return node.Value
+		return node.Value, false
 	}
 	if f, ok := value.(func() interface{}); ok {
 		value = f()
@@ -174,14 +174,15 @@ func (tree *RedBlackTree) doSetWithLockCheck(key interface{}, value interface{})
 	if value != nil {
 		tree.doSet(key, value)
 	}
-	return value
+	return value, value != nil
 }
 
 // GetOrSet returns the value by key,
 // or sets value with given `value` if it does not exist and then returns this value.
 func (tree *RedBlackTree) GetOrSet(key interface{}, value interface{}) interface{} {
 	if v, ok := tree.Search(key); !ok {
-		return tree.doSetWithLockCheck(key, value)
+		result, _ := tree.doSetWithLockCheck(key, value)
+		return result
 	} else {
 		return v
 	}
@@ -192,7 +193,8 @@ func (tree *RedBlackTree) GetOrSet(key interface{}, value interface{}) interface
 // and then returns this value.
 func (tree *RedBlackTree) GetOrSetFunc(key interface{}, f func() interface{}) interface{} {
 	if v, ok := tree.Search(key); !ok {
-		return tree.doSetWithLockCheck(key, f())
+		result, _ := tree.doSetWithLockCheck(key, f())
+		return result
 	} else {
 		return v
 	}
@@ -206,7 +208,8 @@ func (tree *RedBlackTree) GetOrSetFunc(key interface{}, f func() interface{}) in
 // with mutex.Lock of the hash map.
 func (tree *RedBlackTree) GetOrSetFuncLock(key interface{}, f func() interface{}) interface{} {
 	if v, ok := tree.Search(key); !ok {
-		return tree.doSetWithLockCheck(key, f)
+		result, _ := tree.doSetWithLockCheck(key, f)
+		return result
 	} else {
 		return v
 	}
@@ -240,8 +243,8 @@ func (tree *RedBlackTree) GetVarOrSetFuncLock(key interface{}, f func() interfac
 // It returns false if `key` exists, and `value` would be ignored.
 func (tree *RedBlackTree) SetIfNotExist(key interface{}, value interface{}) bool {
 	if !tree.Contains(key) {
-		tree.doSetWithLockCheck(key, value)
-		return true
+		_, inserted := tree.doSetWithLockCheck(key, value)
+		return inserted
 	}
 	return false
 }
@@ -250,8 +253,8 @@ func (tree *RedBlackTree) SetIfNotExist(key interface{}, value interface{}) bool
 // It returns false if `key` exists, and `value` would be ignored.
 func (tree *RedBlackTree) SetIfNotExistFunc(key interface{}, f func() interface{}) bool {
 	if !tree.Contains(key) {
-		tree.doSetWithLockCheck(key, f())
-		return true
+		_, inserted := tree.doSetWithLockCheck(key, f())
+		return inserted
 	}
 	return false
 }
@@ -263,8 +266,8 @@ func (tree *RedBlackTree) SetIfNotExistFunc(key interface{}, f func() interface{
 // it executes function `f` with mutex.Lock of the hash map.
 func (tree *RedBlackTree) SetIfNotExistFuncLock(key interface{}, f func() interface{}) bool {
 	if !tree.Contains(key) {
-		tree.doSetWithLockCheck(key, f)
-		return true
+		_, inserted := tree.doSetWithLockCheck(key, f)
+		return inserted
 	}
 	return false
 }
@@ -389,7 +392,7 @@ func (tree *RedBlackTree) Left() *RedBlackTreeNode {
 	tree.mu.RLock()
 	defer tree.mu.RUnlock()
 	node := tree.leftNode()
-	if tree.mu.IsSafe() {
+	if node != nil && tree.mu.IsSafe() {
 		return &RedBlackTreeNode{
 			Key:   node.Key,
 			Value: node.Value,
@@ -403,7 +406,7 @@ func (tree *RedBlackTree) Right() *RedBlackTreeNode {
 	tree.mu.RLock()
 	defer tree.mu.RUnlock()
 	node := tree.rightNode()
-	if tree.mu.IsSafe() {
+	if node != nil && tree.mu.IsSafe() {
 		return &RedBlackTreeNode{
 			Key:   node.Key,
 			Value: node.Value,
@@ -658,20 +661,21 @@ func (tree *RedBlackTree) Search(key interface{}) (value interface{}, found bool
 //
 // If the type of value is different with key, you pass the new `comparator`.
 func (tree *RedBlackTree) Flip(comparator ...func(v1, v2 interface{}) int) {
+	tree.mu.Lock()
+	defer tree.mu.Unlock()
 	t := (*RedBlackTree)(nil)
 	if len(comparator) > 0 {
 		t = NewRedBlackTree(comparator[0], tree.mu.IsSafe())
 	} else {
 		t = NewRedBlackTree(tree.comparator, tree.mu.IsSafe())
 	}
-	tree.IteratorAsc(func(key, value interface{}) bool {
+	tree.doIteratorAsc(tree.leftNode(), func(key, value interface{}) bool {
 		t.doSet(value, key)
 		return true
 	})
-	tree.mu.Lock()
+	tree.comparator = t.comparator
 	tree.root = t.root
 	tree.size = t.size
-	tree.mu.Unlock()
 }
 
 func (tree *RedBlackTree) output(node *RedBlackTreeNode, prefix string, isTail bool, str *string) {
@@ -836,7 +840,7 @@ func (node *RedBlackTreeNode) maximumNode() *RedBlackTreeNode {
 		return nil
 	}
 	for node.right != nil {
-		return node.right
+		node = node.right
 	}
 	return node
 }

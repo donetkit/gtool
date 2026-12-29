@@ -9,6 +9,7 @@ package gpool
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/donetkit/gtool/container/glist"
@@ -21,6 +22,8 @@ import (
 
 // Pool is an Object-Reusable Pool.
 type Pool struct {
+	mu      sync.Mutex
+	cleaner *gtimer.Entry
 	list    *glist.List                 // Available/idle items list.
 	closed  *gtype.Bool                 // Whether the pool is closed.
 	TTL     time.Duration               // Time To Live for pool items.
@@ -61,12 +64,14 @@ func New(ttl time.Duration, newFunc NewFunc, expireFunc ...ExpireFunc) *Pool {
 	if len(expireFunc) > 0 {
 		r.ExpireFunc = expireFunc[0]
 	}
-	gtimer.AddSingleton(context.Background(), time.Second, r.checkExpireItems)
+	r.cleaner = gtimer.AddSingleton(context.Background(), time.Second, r.checkExpireItems)
 	return r
 }
 
 // Put puts an item to pool.
 func (p *Pool) Put(value interface{}) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed.Val() {
 		return gerror.NewCode(gcode.CodeInvalidOperation, "pool is closed")
 	}
@@ -84,18 +89,26 @@ func (p *Pool) Put(value interface{}) error {
 	return nil
 }
 
+func (p *Pool) pop() any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.list.PopFront()
+}
+
 // Clear clears pool, which means it will remove all items from pool.
 func (p *Pool) Clear() {
 	if p.ExpireFunc != nil {
 		for {
-			if r := p.list.PopFront(); r != nil {
+			if r := p.pop(); r != nil {
 				p.ExpireFunc(r.(*poolItem).value)
 			} else {
 				break
 			}
 		}
 	} else {
+		p.mu.Lock()
 		p.list.RemoveAll()
+		p.mu.Unlock()
 	}
 
 }
@@ -104,7 +117,7 @@ func (p *Pool) Clear() {
 // it creates and returns one from NewFunc.
 func (p *Pool) Get() (interface{}, error) {
 	for !p.closed.Val() {
-		if r := p.list.PopFront(); r != nil {
+		if r := p.pop(); r != nil {
 			f := r.(*poolItem)
 			if f.expireAt == 0 || f.expireAt > gtime.TimestampMilli() {
 				return f.value, nil
@@ -115,6 +128,9 @@ func (p *Pool) Get() (interface{}, error) {
 		} else {
 			break
 		}
+	}
+	if p.closed.Val() {
+		return nil, gerror.NewCode(gcode.CodeInvalidOperation, "pool is closed")
 	}
 	if p.NewFunc != nil {
 		return p.NewFunc()
@@ -131,52 +147,37 @@ func (p *Pool) Size() int {
 // then it automatically closes all items using this function before it's closed.
 // Commonly you do not need to call this function manually.
 func (p *Pool) Close() {
+	p.mu.Lock()
+	if p.closed.Val() {
+		p.mu.Unlock()
+		return
+	}
 	p.closed.Set(true)
+	p.cleaner.Close()
+	p.mu.Unlock()
+	p.Clear()
 }
 
-// checkExpire removes expired items from pool in every second.
+// checkExpireItems removes expired items without running user callbacks under the lock.
 func (p *Pool) checkExpireItems(ctx context.Context) {
-	if p.closed.Val() {
-		// If p has ExpireFunc,
-		// then it must close all items using this function.
-		if p.ExpireFunc != nil {
-			for {
-				if r := p.list.PopFront(); r != nil {
-					p.ExpireFunc(r.(*poolItem).value)
-				} else {
-					break
-				}
-			}
-		}
-		gtimer.Exit()
-	}
-	// All items do not expire.
 	if p.TTL == 0 {
 		return
 	}
-	// The latest item expire timestamp in milliseconds.
-	var latestExpire int64 = -1
-	// Retrieve the current timestamp in milliseconds, it expires the items
-	// by comparing with this timestamp. It is not accurate comparison for
-	// every item expired, but high performance.
-	var timestampMilli = gtime.TimestampMilli()
 	for {
-		if latestExpire > timestampMilli {
-			break
+		p.mu.Lock()
+		if p.closed.Val() {
+			p.mu.Unlock()
+			return
 		}
-		if r := p.list.PopFront(); r != nil {
-			item := r.(*poolItem)
-			latestExpire = item.expireAt
-			// TODO improve the auto-expiration mechanism of the pool.
-			if item.expireAt > timestampMilli {
-				p.list.PushFront(item)
-				break
-			}
-			if p.ExpireFunc != nil {
-				p.ExpireFunc(item.value)
-			}
-		} else {
-			break
+		item, _ := p.list.FrontValue().(*poolItem)
+		if item == nil || item.expireAt == 0 || item.expireAt > gtime.TimestampMilli() {
+			p.mu.Unlock()
+			return
+		}
+		p.list.PopFront()
+		p.mu.Unlock()
+		if p.ExpireFunc != nil {
+			p.ExpireFunc(item.value)
 		}
 	}
 }

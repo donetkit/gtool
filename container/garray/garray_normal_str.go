@@ -9,6 +9,7 @@ package garray
 import (
 	"bytes"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -215,9 +216,13 @@ func (a *StrArray) doRemoveWithoutLock(index int) (value string, found bool) {
 // RemoveValue removes an item by value.
 // It returns true if value is found in the array, or else false if not found.
 func (a *StrArray) RemoveValue(value string) bool {
-	if i := a.Search(value); i != -1 {
-		_, found := a.Remove(i)
-		return found
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, v := range a.array {
+		if v == value {
+			_, removed := a.doRemoveWithoutLock(i)
+			return removed
+		}
 	}
 	return false
 }
@@ -304,10 +309,10 @@ func (a *StrArray) PopLefts(size int) []string {
 	}
 	if size >= len(a.array) {
 		array := a.array
-		a.array = a.array[:0]
+		a.array = a.array[:0:0]
 		return array
 	}
-	value := a.array[0:size]
+	value := a.array[0:size:size]
 	a.array = a.array[size:]
 	return value
 }
@@ -324,11 +329,11 @@ func (a *StrArray) PopRights(size int) []string {
 	index := len(a.array) - size
 	if index <= 0 {
 		array := a.array
-		a.array = a.array[:0]
+		a.array = a.array[:0:0]
 		return array
 	}
 	value := a.array[index:]
-	a.array = a.array[:index]
+	a.array = a.array[:index:index]
 	return value
 }
 
@@ -346,7 +351,7 @@ func (a *StrArray) Range(start int, end ...int) []string {
 	if len(end) > 0 && end[0] < offsetEnd {
 		offsetEnd = end[0]
 	}
-	if start > offsetEnd {
+	if offsetEnd < 0 || start > offsetEnd {
 		return nil
 	}
 	if start < 0 {
@@ -398,11 +403,8 @@ func (a *StrArray) SubSlice(offset int, length ...int) []string {
 			return nil
 		}
 	}
+	size = min(size, len(a.array)-offset)
 	end := offset + size
-	if end > len(a.array) {
-		end = len(a.array)
-		size = len(a.array) - offset
-	}
 	if a.mu.IsSafe() {
 		s := make([]string, size)
 		copy(s, a.array[offset:])
@@ -597,7 +599,11 @@ func (a *StrArray) Chunk(size int) [][]string {
 		if end > length {
 			end = length
 		}
-		n = append(n, a.array[i*size:end])
+		chunk := a.array[i*size : end : end]
+		if a.mu.IsSafe() {
+			chunk = slices.Clone(chunk)
+		}
+		n = append(n, chunk)
 		i++
 	}
 	return n

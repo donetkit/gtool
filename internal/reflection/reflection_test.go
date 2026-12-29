@@ -6,65 +6,26 @@
 
 package reflection_test
 
-//
-//import (
-//	"reflect"
-//	"testing"
-//
-//	"github.com/donetkit/gtool/internal/reflection"
-//	"github.com/donetkit/gtool/test/gtest"
-//)
-//
-//func Test_OriginValueAndKind(t *testing.T) {
-//	gtest.C(t, func(t *gtest.T) {
-//		var s = "s"
-//		out := reflection.OriginValueAndKind(s)
-//		t.Assert(out.InputKind, reflect.String)
-//		t.Assert(out.OriginKind, reflect.String)
-//	})
-//	gtest.C(t, func(t *gtest.T) {
-//		var s = "s"
-//		out := reflection.OriginValueAndKind(&s)
-//		t.Assert(out.InputKind, reflect.Ptr)
-//		t.Assert(out.OriginKind, reflect.String)
-//	})
-//	gtest.C(t, func(t *gtest.T) {
-//		var s []int
-//		out := reflection.OriginValueAndKind(s)
-//		t.Assert(out.InputKind, reflect.Slice)
-//		t.Assert(out.OriginKind, reflect.Slice)
-//	})
-//	gtest.C(t, func(t *gtest.T) {
-//		var s []int
-//		out := reflection.OriginValueAndKind(&s)
-//		t.Assert(out.InputKind, reflect.Ptr)
-//		t.Assert(out.OriginKind, reflect.Slice)
-//	})
-//}
-//
-//func Test_OriginTypeAndKind(t *testing.T) {
-//	gtest.C(t, func(t *gtest.T) {
-//		var s = "s"
-//		out := reflection.OriginTypeAndKind(s)
-//		t.Assert(out.InputKind, reflect.String)
-//		t.Assert(out.OriginKind, reflect.String)
-//	})
-//	gtest.C(t, func(t *gtest.T) {
-//		var s = "s"
-//		out := reflection.OriginTypeAndKind(&s)
-//		t.Assert(out.InputKind, reflect.Ptr)
-//		t.Assert(out.OriginKind, reflect.String)
-//	})
-//	gtest.C(t, func(t *gtest.T) {
-//		var s []int
-//		out := reflection.OriginTypeAndKind(s)
-//		t.Assert(out.InputKind, reflect.Slice)
-//		t.Assert(out.OriginKind, reflect.Slice)
-//	})
-//	gtest.C(t, func(t *gtest.T) {
-//		var s []int
-//		out := reflection.OriginTypeAndKind(&s)
-//		t.Assert(out.InputKind, reflect.Ptr)
-//		t.Assert(out.OriginKind, reflect.Slice)
-//	})
-//}
+import (
+	"reflect"
+	"testing"
+
+	"github.com/donetkit/gtool/internal/reflection"
+)
+
+func TestOrigin(t *testing.T) {
+	s := "s"
+	for _, v := range []any{&s, reflect.ValueOf(&s)} {
+		typ := reflection.OriginTypeAndKind(v)
+		val := reflection.OriginValueAndKind(v)
+		if typ.InputKind != reflect.Pointer || typ.OriginKind != reflect.String || val.InputKind != reflect.Pointer || val.OriginKind != reflect.String {
+			t.Fatal(typ, val)
+		}
+	}
+	if got := reflection.OriginTypeAndKind(reflect.Value{}); got.OriginKind != reflect.Invalid {
+		t.Fatal(got)
+	}
+	if got := reflection.OriginTypeAndKind((*[]int)(nil)); got.OriginKind != reflect.Slice {
+		t.Fatal(got)
+	}
+}

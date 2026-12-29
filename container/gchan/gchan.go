@@ -3,6 +3,7 @@ package gchan
 import "time"
 
 func BatchProcessorWithTimeout[T any](input <-chan T, batchSize int, timeout time.Duration) <-chan []T {
+	batchSize = max(1, batchSize)
 	output := make(chan []T)
 
 	go func() {
@@ -59,6 +60,7 @@ func BatchProcessorWithTimeout[T any](input <-chan T, batchSize int, timeout tim
 }
 
 func BatchProcessor[T any](input <-chan T, batchSize int) <-chan []T {
+	batchSize = max(1, batchSize)
 	output := make(chan []T)
 
 	go func() {
@@ -72,8 +74,7 @@ func BatchProcessor[T any](input <-chan T, batchSize int) <-chan []T {
 
 			// 直接比较长度更直观
 			if len(batch) == batchSize {
-				// 发送副本避免数据竞争
-				output <- append([]T{}, batch...)
+				output <- batch
 				batch = make([]T, 0, batchSize) // 重置时保持容量
 			}
 		}

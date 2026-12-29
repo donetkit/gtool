@@ -4,142 +4,112 @@
 // If a copy of the MIT was not distributed with this file,
 // You can obtain one at https://github.com/gogf/gf.
 
-// Package gqueue provides dynamic/static concurrent-safe queue.
-//
-// Features:
-//
-// 1. FIFO queue(data -> list -> chan);
-//
-// 2. Fast creation and initialization;
-//
-// 3. Support dynamic queue size(unlimited queue size);
-//
-// 4. Blocking when reading data from queue;
-//
+// Package gqueue provides concurrent bounded and unbounded FIFO queues.
 package gqueue
 
 import (
-	"math"
-
-	"github.com/donetkit/gtool/container/glist"
-	"github.com/donetkit/gtool/container/gtype"
+	"container/list"
+	"sync"
 )
 
-// Queue is a concurrent-safe queue built on doubly linked list and channel.
+// Queue delivers values on C. Callers should use Push and Close for writes.
 type Queue struct {
-	limit  int              // Limit for queue size.
-	list   *glist.List      // Underlying list structure for data maintaining.
-	closed *gtype.Bool      // Whether queue is closed.
-	events chan struct{}    // Events for data writing.
-	C      chan interface{} // Underlying channel for data reading.
+	mu      sync.RWMutex
+	once    sync.Once
+	done    chan struct{}
+	pending *list.List
+	closed  bool
+	C       chan interface{}
 }
 
-const (
-	defaultQueueSize = 10000 // Size for queue buffer.
-	defaultBatchSize = 10    // Max batch size per-fetching from list.
-)
+const defaultQueueSize = 10000
 
-// New returns an empty queue object.
-// Optional parameter `limit` is used to limit the size of the queue, which is unlimited in default.
-// When `limit` is given, the queue will be static and high performance which is comparable with stdlib channel.
+// New creates a queue. A positive limit enables backpressure.
 func New(limit ...int) *Queue {
-	q := &Queue{
-		closed: gtype.NewBool(),
-	}
+	q := &Queue{done: make(chan struct{})}
 	if len(limit) > 0 && limit[0] > 0 {
-		q.limit = limit[0]
-		q.C = make(chan interface{}, limit[0])
+		q.C = make(chan any, limit[0])
 	} else {
-		q.list = glist.New(true)
-		q.events = make(chan struct{}, math.MaxInt32)
-		q.C = make(chan interface{}, defaultQueueSize)
-		go q.asyncLoopFromListToChannel()
+		q.C = make(chan any, defaultQueueSize)
+		q.pending = list.New()
 	}
 	return q
 }
 
-// asyncLoopFromListToChannel starts an asynchronous goroutine,
-// which handles the data synchronization from list `q.list` to channel `q.C`.
-func (q *Queue) asyncLoopFromListToChannel() {
-	defer func() {
-		if q.closed.Val() {
-			_ = recover()
+// Push panics if called after Close. Closing releases blocked producers.
+func (q *Queue) Push(v any) {
+	if q.pending != nil {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.closed {
+			panic("push to closed queue")
 		}
-	}()
-	for !q.closed.Val() {
-		<-q.events
-		for !q.closed.Val() {
-			if length := q.list.Len(); length > 0 {
-				if length > defaultBatchSize {
-					length = defaultBatchSize
-				}
-				for _, v := range q.list.PopFronts(length) {
-					// When q.C is closed, it will panic here, especially q.C is being blocked for writing.
-					// If any error occurs here, it will be caught by recover and be ignored.
-					q.C <- v
-				}
-			} else {
-				break
+		if q.pending.Len() == 0 {
+			select {
+			case q.C <- v:
+				return
+			default:
 			}
+			q.pending.PushBack(v)
+			go q.flush()
+		} else {
+			q.pending.PushBack(v)
 		}
-		// Clear q.events to remain just one event to do the next synchronization check.
-		for i := 0; i < len(q.events)-1; i++ {
-			<-q.events
-		}
+		return
 	}
-	// It should be here to close `q.C` if `q` is unlimited size.
-	// It's the sender's responsibility to close channel when it should be closed.
-	close(q.C)
-}
-
-// Push pushes the data `v` into the queue.
-// Note that it would panic if Push is called after the queue is closed.
-func (q *Queue) Push(v interface{}) {
-	if q.limit > 0 {
-		q.C <- v
-	} else {
-		q.list.PushBack(v)
-		if len(q.events) < defaultQueueSize {
-			q.events <- struct{}{}
-		}
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	select {
+	case <-q.done:
+		panic("push to closed queue")
+	default:
+	}
+	select {
+	case q.C <- v:
+	case <-q.done:
 	}
 }
 
-// Pop pops an item from the queue in FIFO way.
-// Note that it would return nil immediately if Pop is called after the queue is closed.
-func (q *Queue) Pop() interface{} {
-	return <-q.C
-}
-
-// Close closes the queue.
-// Notice: It would notify all goroutines return immediately,
-// which are being blocked reading using Pop method.
-func (q *Queue) Close() {
-	q.closed.Set(true)
-	if q.events != nil {
-		close(q.events)
+// flush is the sole sender while a backlog exists. Keep the front item in
+// the list until sent so that new producers cannot bypass it.
+func (q *Queue) flush() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for front := q.pending.Front(); front != nil; front = q.pending.Front() {
+		q.mu.Unlock()
+		q.C <- front.Value
+		q.mu.Lock()
+		q.pending.Remove(front)
 	}
-	if q.limit > 0 {
+	if q.closed {
 		close(q.C)
-	} else {
-		for i := 0; i < defaultBatchSize; i++ {
-			q.Pop()
+	}
+}
+
+// Pop returns nil once the closed queue is drained.
+func (q *Queue) Pop() any { return <-q.C }
+
+// Close stops writes. Drain C to consume any remaining backlog.
+func (q *Queue) Close() {
+	q.once.Do(func() {
+		close(q.done)
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.closed = true
+		if q.pending == nil || q.pending.Len() == 0 {
+			close(q.C)
 		}
-	}
+	})
 }
 
-// Len returns the length of the queue.
-// Note that the result might not be accurate as there's an
-// asynchronous channel reading the list constantly.
-func (q *Queue) Len() (length int) {
-	if q.list != nil {
-		length += q.list.Len()
+// Len returns an approximate count of pending items.
+func (q *Queue) Len() int {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	if q.pending == nil {
+		return len(q.C)
 	}
-	length += len(q.C)
-	return
+	return len(q.C) + q.pending.Len()
 }
 
-// Size is alias of Len.
-func (q *Queue) Size() int {
-	return q.Len()
-}
+func (q *Queue) Size() int { return q.Len() }

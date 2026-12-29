@@ -169,7 +169,7 @@ func (m *StrIntMap) Pops(size int) map[string]int {
 	if size > len(m.data) || size == -1 {
 		size = len(m.data)
 	}
-	if size == 0 {
+	if size <= 0 {
 		return nil
 	}
 	var (
@@ -192,25 +192,26 @@ func (m *StrIntMap) Pops(size int) map[string]int {
 // or else just return the existing value.
 //
 // It returns value with given `key`.
-func (m *StrIntMap) doSetWithLockCheck(key string, value int) int {
+func (m *StrIntMap) doSetWithLockCheck(key string, value int) (int, bool) {
 	m.mu.Lock()
 	if m.data == nil {
 		m.data = make(map[string]int)
 	}
 	if v, ok := m.data[key]; ok {
 		m.mu.Unlock()
-		return v
+		return v, false
 	}
 	m.data[key] = value
 	m.mu.Unlock()
-	return value
+	return value, true
 }
 
 // GetOrSet returns the value by key,
 // or sets value with given `value` if it does not exist and then returns this value.
 func (m *StrIntMap) GetOrSet(key string, value int) int {
 	if v, ok := m.Search(key); !ok {
-		return m.doSetWithLockCheck(key, value)
+		result, _ := m.doSetWithLockCheck(key, value)
+		return result
 	} else {
 		return v
 	}
@@ -221,7 +222,8 @@ func (m *StrIntMap) GetOrSet(key string, value int) int {
 // and then returns this value.
 func (m *StrIntMap) GetOrSetFunc(key string, f func() int) int {
 	if v, ok := m.Search(key); !ok {
-		return m.doSetWithLockCheck(key, f())
+		result, _ := m.doSetWithLockCheck(key, f())
+		return result
 	} else {
 		return v
 	}
@@ -255,8 +257,8 @@ func (m *StrIntMap) GetOrSetFuncLock(key string, f func() int) int {
 // It returns false if `key` exists, and `value` would be ignored.
 func (m *StrIntMap) SetIfNotExist(key string, value int) bool {
 	if !m.Contains(key) {
-		m.doSetWithLockCheck(key, value)
-		return true
+		_, inserted := m.doSetWithLockCheck(key, value)
+		return inserted
 	}
 	return false
 }
@@ -265,8 +267,8 @@ func (m *StrIntMap) SetIfNotExist(key string, value int) bool {
 // It returns false if `key` exists, and `value` would be ignored.
 func (m *StrIntMap) SetIfNotExistFunc(key string, f func() int) bool {
 	if !m.Contains(key) {
-		m.doSetWithLockCheck(key, f())
-		return true
+		_, inserted := m.doSetWithLockCheck(key, f())
+		return inserted
 	}
 	return false
 }
@@ -285,8 +287,8 @@ func (m *StrIntMap) SetIfNotExistFuncLock(key string, f func() int) bool {
 		}
 		if _, ok := m.data[key]; !ok {
 			m.data[key] = f()
+			return true
 		}
-		return true
 	}
 	return false
 }
@@ -413,19 +415,10 @@ func (m *StrIntMap) Flip() {
 // Merge merges two hash maps.
 // The `other` map will be merged into the map `m`.
 func (m *StrIntMap) Merge(other *StrIntMap) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.data == nil {
-		m.data = other.MapCopy()
+	if m == other {
 		return
 	}
-	if other != m {
-		other.mu.RLock()
-		defer other.mu.RUnlock()
-	}
-	for k, v := range other.data {
-		m.data[k] = v
-	}
+	m.Sets(other.MapCopy())
 }
 
 // String returns the map as a string.

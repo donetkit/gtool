@@ -68,7 +68,7 @@ func Bytes(any interface{}) []byte {
 		case reflect.Map:
 			bytes, err := json.Marshal(any)
 			if err != nil {
-				fmt.Errorf(`%+v`, err)
+				return nil
 			}
 			return bytes
 

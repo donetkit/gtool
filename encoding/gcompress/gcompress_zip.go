@@ -9,6 +9,7 @@ package gcompress
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,15 +25,15 @@ import (
 //
 // Note that the parameter `paths` can be either a directory or a file, which
 // supports multiple paths join with ','.
-func ZipPath(paths, dest string, prefix ...string) error {
+func ZipPath(paths, dest string, prefix ...string) (err error) {
 	writer, err := os.Create(dest)
 	if err != nil {
 		err = gerror.Wrapf(err, `os.Create failed for name "%s"`, dest)
 		return err
 	}
-	defer writer.Close()
+	defer func() { err = errors.Join(err, writer.Close()) }()
 	zipWriter := zip.NewWriter(writer)
-	defer zipWriter.Close()
+	defer func() { err = errors.Join(err, zipWriter.Close()) }()
 	for _, path := range strings.Split(paths, ",") {
 		path = strings.TrimSpace(path)
 		if err = doZipPathWriter(path, gfile.RealPath(dest), zipWriter, prefix...); err != nil {
@@ -47,9 +48,9 @@ func ZipPath(paths, dest string, prefix ...string) error {
 //
 // Note that the parameter `paths` can be either a directory or a file, which
 // supports multiple paths join with ','.
-func ZipPathWriter(paths string, writer io.Writer, prefix ...string) error {
+func ZipPathWriter(paths string, writer io.Writer, prefix ...string) (err error) {
 	zipWriter := zip.NewWriter(writer)
-	defer zipWriter.Close()
+	defer func() { err = errors.Join(err, zipWriter.Close()) }()
 	for _, path := range strings.Split(paths, ",") {
 		path = strings.TrimSpace(path)
 		if err := doZipPathWriter(path, "", zipWriter, prefix...); err != nil {
@@ -209,7 +210,7 @@ func zipFile(path string, prefix string, zw *zip.Writer) error {
 	file, err := os.Open(path)
 	if err != nil {
 		err = gerror.Wrapf(err, `os.Open failed for name "%s"`, path)
-		return nil
+		return err
 	}
 	defer file.Close()
 

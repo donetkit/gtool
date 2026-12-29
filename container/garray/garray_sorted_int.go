@@ -8,8 +8,8 @@ package garray
 
 import (
 	"bytes"
-	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/donetkit/gtool/internal/json"
@@ -59,14 +59,9 @@ func NewSortedIntArraySize(cap int, safe ...bool) *SortedIntArray {
 // NewSortedIntArrayRange creates and returns a array by a range from `start` to `end`
 // with step value `step`.
 func NewSortedIntArrayRange(start, end, step int, safe ...bool) *SortedIntArray {
-	if step == 0 {
-		panic(fmt.Sprintf(`invalid step value: %d`, step))
-	}
-	slice := make([]int, (end-start+1)/step)
-	index := 0
-	for i := start; i <= end; i += step {
-		slice[index] = i
-		index++
+	slice := make([]int, rangeLen(start, end, step))
+	for i := range slice {
+		slice[i] = start + i*step
 	}
 	return NewSortedIntArrayFrom(slice, safe...)
 }
@@ -102,7 +97,7 @@ func (a *SortedIntArray) SetArray(array []int) *SortedIntArray {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.array = array
-	quickSortInt(a.array, a.getComparator())
+	a.sortLocked()
 	return a
 }
 
@@ -112,7 +107,7 @@ func (a *SortedIntArray) SetArray(array []int) *SortedIntArray {
 func (a *SortedIntArray) Sort() *SortedIntArray {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	quickSortInt(a.array, a.getComparator())
+	a.sortLocked()
 	return a
 }
 
@@ -193,9 +188,11 @@ func (a *SortedIntArray) doRemoveWithoutLock(index int) (value int, found bool) 
 // RemoveValue removes an item by value.
 // It returns true if value is found in the array, or else false if not found.
 func (a *SortedIntArray) RemoveValue(value int) bool {
-	if i := a.Search(value); i != -1 {
-		_, found := a.Remove(i)
-		return found
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if i, cmp := a.binSearch(value, false); cmp == 0 {
+		_, removed := a.doRemoveWithoutLock(i)
+		return removed
 	}
 	return false
 }
@@ -265,10 +262,10 @@ func (a *SortedIntArray) PopLefts(size int) []int {
 	}
 	if size >= len(a.array) {
 		array := a.array
-		a.array = a.array[:0]
+		a.array = a.array[:0:0]
 		return array
 	}
-	value := a.array[0:size]
+	value := a.array[0:size:size]
 	a.array = a.array[size:]
 	return value
 }
@@ -285,11 +282,11 @@ func (a *SortedIntArray) PopRights(size int) []int {
 	index := len(a.array) - size
 	if index <= 0 {
 		array := a.array
-		a.array = a.array[:0]
+		a.array = a.array[:0:0]
 		return array
 	}
 	value := a.array[index:]
-	a.array = a.array[:index]
+	a.array = a.array[:index:index]
 	return value
 }
 
@@ -307,7 +304,7 @@ func (a *SortedIntArray) Range(start int, end ...int) []int {
 	if len(end) > 0 && end[0] < offsetEnd {
 		offsetEnd = end[0]
 	}
-	if start > offsetEnd {
+	if offsetEnd < 0 || start > offsetEnd {
 		return nil
 	}
 	if start < 0 {
@@ -359,11 +356,8 @@ func (a *SortedIntArray) SubSlice(offset int, length ...int) []int {
 			return nil
 		}
 	}
+	size = min(size, len(a.array)-offset)
 	end := offset + size
-	if end > len(a.array) {
-		end = len(a.array)
-		size = len(a.array) - offset
-	}
 	if a.mu.IsSafe() {
 		s := make([]int, size)
 		copy(s, a.array[offset:])
@@ -468,10 +462,11 @@ func (a *SortedIntArray) binSearch(value int, lock bool) (index int, result int)
 // which means it does not contain any repeated items.
 // It also do unique check, remove all repeated items.
 func (a *SortedIntArray) SetUnique(unique bool) *SortedIntArray {
-	oldUnique := a.unique
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.unique = unique
-	if unique && oldUnique != unique {
-		a.Unique()
+	if unique {
+		a.compactLocked()
 	}
 	return a
 }
@@ -480,6 +475,17 @@ func (a *SortedIntArray) SetUnique(unique bool) *SortedIntArray {
 func (a *SortedIntArray) Unique() *SortedIntArray {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.compactLocked()
+}
+
+func (a *SortedIntArray) sortLocked() {
+	slices.SortFunc(a.array, a.getComparator())
+	if a.unique {
+		a.compactLocked()
+	}
+}
+
+func (a *SortedIntArray) compactLocked() *SortedIntArray {
 	if len(a.array) == 0 {
 		return a
 	}
@@ -500,10 +506,9 @@ func (a *SortedIntArray) Unique() *SortedIntArray {
 // Clone returns a new array, which is a copy of current array.
 func (a *SortedIntArray) Clone() (newArray *SortedIntArray) {
 	a.mu.RLock()
-	array := make([]int, len(a.array))
-	copy(array, a.array)
-	a.mu.RUnlock()
-	return NewSortedIntArrayFrom(array, a.mu.IsSafe())
+	defer a.mu.RUnlock()
+	array := slices.Clone(a.array)
+	return &SortedIntArray{mu: rwmutex.Create(a.mu.IsSafe()), array: array, unique: a.unique, comparator: a.comparator}
 }
 
 // Clear deletes all items of current array.
@@ -557,7 +562,11 @@ func (a *SortedIntArray) Chunk(size int) [][]int {
 		if end > length {
 			end = length
 		}
-		n = append(n, a.array[i*size:end])
+		chunk := a.array[i*size : end : end]
+		if a.mu.IsSafe() {
+			chunk = slices.Clone(chunk)
+		}
+		n = append(n, chunk)
 		i++
 	}
 	return n
@@ -662,37 +671,38 @@ func (a SortedIntArray) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements the interface UnmarshalJSON for json.Unmarshal.
 func (a *SortedIntArray) UnmarshalJSON(b []byte) error {
-	if a.comparator == nil {
-		a.array = make([]int, 0)
-		a.comparator = defaultComparatorInt
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := json.UnmarshalUseNumber(b, &a.array); err != nil {
+	if a.comparator == nil {
+		a.comparator = defaultComparatorInt
+	}
+	var decoded []int
+	if err := json.UnmarshalUseNumber(b, &decoded); err != nil {
 		return err
 	}
-	if a.array != nil {
-		sort.Ints(a.array)
-	}
+	a.array = decoded
+	a.sortLocked()
 	return nil
 }
 
 // UnmarshalValue is an interface implement which sets any type of value for array.
 func (a *SortedIntArray) UnmarshalValue(value interface{}) (err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.comparator == nil {
 		a.comparator = defaultComparatorInt
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	switch value.(type) {
 	case string, []byte:
-		err = json.UnmarshalUseNumber(gconv.Bytes(value), &a.array)
+		var decoded []int
+		if err = json.UnmarshalUseNumber(gconv.Bytes(value), &decoded); err != nil {
+			return err
+		}
+		a.array = decoded
 	default:
 		a.array = gconv.SliceInt(value)
 	}
-	if a.array != nil {
-		sort.Ints(a.array)
-	}
+	a.sortLocked()
 	return err
 }
 
@@ -723,7 +733,7 @@ func (a *SortedIntArray) Walk(f func(value int) int) *SortedIntArray {
 	defer a.mu.Unlock()
 
 	// Keep the array always sorted.
-	defer quickSortInt(a.array, a.getComparator())
+	defer a.sortLocked()
 
 	for i, v := range a.array {
 		a.array[i] = f(v)
@@ -754,5 +764,5 @@ func (a *SortedIntArray) DeepCopy() interface{} {
 	defer a.mu.RUnlock()
 	newSlice := make([]int, len(a.array))
 	copy(newSlice, a.array)
-	return NewSortedIntArrayFrom(newSlice, a.mu.IsSafe())
+	return &SortedIntArray{mu: rwmutex.Create(a.mu.IsSafe()), array: newSlice, unique: a.unique, comparator: a.comparator}
 }

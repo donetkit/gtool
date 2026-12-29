@@ -19,11 +19,11 @@ import (
 
 // Ip2long converts ip address to an uint32 integer.
 func Ip2long(ip string) uint32 {
-	netIp := net.ParseIP(ip)
+	netIp := net.ParseIP(ip).To4()
 	if netIp == nil {
 		return 0
 	}
-	return binary.BigEndian.Uint32(netIp.To4())
+	return binary.BigEndian.Uint32(netIp)
 }
 
 // Long2ip converts an uint32 integer ip address to its string type address.
@@ -42,8 +42,11 @@ func Validate(ip string) bool {
 // Eg: 192.168.1.1:80 -> 192.168.1.1, 80
 func ParseAddress(address string) (string, int) {
 	match, err := gregex.MatchString(`^(.+):(\d+)$`, address)
-	if err == nil {
-		i, _ := strconv.Atoi(match[2])
+	if err == nil && len(match) == 3 {
+		i, err := strconv.Atoi(match[2])
+		if err != nil || i > 65535 {
+			return "", 0
+		}
 		return match[1], i
 	}
 	return "", 0

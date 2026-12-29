@@ -107,7 +107,7 @@ func D(min, max time.Duration) time.Duration {
 // Str randomly picks and returns `n` count of chars from given string `s`.
 // It also supports unicode string like Chinese/Russian/Japanese, etc.
 func Str(s string, n int) string {
-	if n <= 0 {
+	if s == "" || n <= 0 {
 		return ""
 	}
 	var (

@@ -176,7 +176,7 @@ func (m *StrAnyMap) Pops(size int) map[string]interface{} {
 	if size > len(m.data) || size == -1 {
 		size = len(m.data)
 	}
-	if size == 0 {
+	if size <= 0 {
 		return nil
 	}
 	var (
@@ -203,14 +203,14 @@ func (m *StrAnyMap) Pops(size int) map[string]interface{} {
 // and its return value will be set to the map with `key`.
 //
 // It returns value with given `key`.
-func (m *StrAnyMap) doSetWithLockCheck(key string, value interface{}) interface{} {
+func (m *StrAnyMap) doSetWithLockCheck(key string, value interface{}) (interface{}, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.data == nil {
 		m.data = make(map[string]interface{})
 	}
 	if v, ok := m.data[key]; ok {
-		return v
+		return v, false
 	}
 	if f, ok := value.(func() interface{}); ok {
 		value = f()
@@ -218,14 +218,15 @@ func (m *StrAnyMap) doSetWithLockCheck(key string, value interface{}) interface{
 	if value != nil {
 		m.data[key] = value
 	}
-	return value
+	return value, value != nil
 }
 
 // GetOrSet returns the value by key,
 // or sets value with given `value` if it does not exist and then returns this value.
 func (m *StrAnyMap) GetOrSet(key string, value interface{}) interface{} {
 	if v, ok := m.Search(key); !ok {
-		return m.doSetWithLockCheck(key, value)
+		result, _ := m.doSetWithLockCheck(key, value)
+		return result
 	} else {
 		return v
 	}
@@ -236,7 +237,8 @@ func (m *StrAnyMap) GetOrSet(key string, value interface{}) interface{} {
 // and then returns this value.
 func (m *StrAnyMap) GetOrSetFunc(key string, f func() interface{}) interface{} {
 	if v, ok := m.Search(key); !ok {
-		return m.doSetWithLockCheck(key, f())
+		result, _ := m.doSetWithLockCheck(key, f())
+		return result
 	} else {
 		return v
 	}
@@ -250,7 +252,8 @@ func (m *StrAnyMap) GetOrSetFunc(key string, f func() interface{}) interface{} {
 // with mutex.Lock of the hash map.
 func (m *StrAnyMap) GetOrSetFuncLock(key string, f func() interface{}) interface{} {
 	if v, ok := m.Search(key); !ok {
-		return m.doSetWithLockCheck(key, f)
+		result, _ := m.doSetWithLockCheck(key, f)
+		return result
 	} else {
 		return v
 	}
@@ -284,8 +287,8 @@ func (m *StrAnyMap) GetVarOrSetFuncLock(key string, f func() interface{}) *gvar.
 // It returns false if `key` exists, and `value` would be ignored.
 func (m *StrAnyMap) SetIfNotExist(key string, value interface{}) bool {
 	if !m.Contains(key) {
-		m.doSetWithLockCheck(key, value)
-		return true
+		_, inserted := m.doSetWithLockCheck(key, value)
+		return inserted
 	}
 	return false
 }
@@ -294,8 +297,8 @@ func (m *StrAnyMap) SetIfNotExist(key string, value interface{}) bool {
 // It returns false if `key` exists, and `value` would be ignored.
 func (m *StrAnyMap) SetIfNotExistFunc(key string, f func() interface{}) bool {
 	if !m.Contains(key) {
-		m.doSetWithLockCheck(key, f())
-		return true
+		_, inserted := m.doSetWithLockCheck(key, f())
+		return inserted
 	}
 	return false
 }
@@ -307,8 +310,8 @@ func (m *StrAnyMap) SetIfNotExistFunc(key string, f func() interface{}) bool {
 // it executes function `f` with mutex.Lock of the hash map.
 func (m *StrAnyMap) SetIfNotExistFuncLock(key string, f func() interface{}) bool {
 	if !m.Contains(key) {
-		m.doSetWithLockCheck(key, f)
-		return true
+		_, inserted := m.doSetWithLockCheck(key, f)
+		return inserted
 	}
 	return false
 }
@@ -435,19 +438,10 @@ func (m *StrAnyMap) Flip() {
 // Merge merges two hash maps.
 // The `other` map will be merged into the map `m`.
 func (m *StrAnyMap) Merge(other *StrAnyMap) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.data == nil {
-		m.data = other.MapCopy()
+	if m == other {
 		return
 	}
-	if other != m {
-		other.mu.RLock()
-		defer other.mu.RUnlock()
-	}
-	for k, v := range other.data {
-		m.data[k] = v
-	}
+	m.Sets(other.MapCopy())
 }
 
 // String returns the map as a string.

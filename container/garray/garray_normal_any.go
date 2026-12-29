@@ -8,8 +8,8 @@ package garray
 
 import (
 	"bytes"
-	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/donetkit/gtool/errors/gcode"
@@ -56,14 +56,9 @@ func NewArraySize(size int, cap int, safe ...bool) *Array {
 // NewArrayRange creates and returns a array by a range from `start` to `end`
 // with step value `step`.
 func NewArrayRange(start, end, step int, safe ...bool) *Array {
-	if step == 0 {
-		panic(fmt.Sprintf(`invalid step value: %d`, step))
-	}
-	slice := make([]interface{}, (end-start+1)/step)
-	index := 0
-	for i := start; i <= end; i += step {
-		slice[index] = i
-		index++
+	slice := make([]interface{}, rangeLen(start, end, step))
+	for i := range slice {
+		slice[i] = start + i*step
 	}
 	return NewArrayFrom(slice, safe...)
 }
@@ -233,9 +228,13 @@ func (a *Array) doRemoveWithoutLock(index int) (value interface{}, found bool) {
 // RemoveValue removes an item by value.
 // It returns true if value is found in the array, or else false if not found.
 func (a *Array) RemoveValue(value interface{}) bool {
-	if i := a.Search(value); i != -1 {
-		a.Remove(i)
-		return true
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, v := range a.array {
+		if v == value {
+			_, removed := a.doRemoveWithoutLock(i)
+			return removed
+		}
 	}
 	return false
 }
@@ -318,10 +317,10 @@ func (a *Array) PopLefts(size int) []interface{} {
 	}
 	if size >= len(a.array) {
 		array := a.array
-		a.array = a.array[:0]
+		a.array = a.array[:0:0]
 		return array
 	}
-	value := a.array[0:size]
+	value := a.array[0:size:size]
 	a.array = a.array[size:]
 	return value
 }
@@ -336,11 +335,11 @@ func (a *Array) PopRights(size int) []interface{} {
 	index := len(a.array) - size
 	if index <= 0 {
 		array := a.array
-		a.array = a.array[:0]
+		a.array = a.array[:0:0]
 		return array
 	}
 	value := a.array[index:]
-	a.array = a.array[:index]
+	a.array = a.array[:index:index]
 	return value
 }
 
@@ -358,7 +357,7 @@ func (a *Array) Range(start int, end ...int) []interface{} {
 	if len(end) > 0 && end[0] < offsetEnd {
 		offsetEnd = end[0]
 	}
-	if start > offsetEnd {
+	if offsetEnd < 0 || start > offsetEnd {
 		return nil
 	}
 	if start < 0 {
@@ -410,11 +409,8 @@ func (a *Array) SubSlice(offset int, length ...int) []interface{} {
 			return nil
 		}
 	}
+	size = min(size, len(a.array)-offset)
 	end := offset + size
-	if end > len(a.array) {
-		end = len(a.array)
-		size = len(a.array) - offset
-	}
 	if a.mu.IsSafe() {
 		s := make([]interface{}, size)
 		copy(s, a.array[offset:])
@@ -585,7 +581,11 @@ func (a *Array) Chunk(size int) [][]interface{} {
 		if end > length {
 			end = length
 		}
-		n = append(n, a.array[i*size:end])
+		chunk := a.array[i*size : end : end]
+		if a.mu.IsSafe() {
+			chunk = slices.Clone(chunk)
+		}
+		n = append(n, chunk)
 		i++
 	}
 	return n

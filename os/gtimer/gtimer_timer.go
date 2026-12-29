@@ -16,6 +16,7 @@ import (
 func New(options ...TimerOptions) *Timer {
 	t := &Timer{
 		queue:  newPriorityQueue(),
+		done:   make(chan struct{}),
 		status: gtype.NewInt(StatusRunning),
 		ticks:  gtype.NewInt64(),
 	}
@@ -23,6 +24,9 @@ func New(options ...TimerOptions) *Timer {
 		t.options = options[0]
 	} else {
 		t.options = DefaultOptions()
+	}
+	if t.options.Interval <= 0 {
+		t.options.Interval = DefaultOptions().Interval
 	}
 	go t.loop()
 	return t
@@ -140,17 +144,19 @@ func (t *Timer) DelayAddTimes(ctx context.Context, delay time.Duration, interval
 
 // Start starts the timer.
 func (t *Timer) Start() {
-	t.status.Set(StatusRunning)
+	t.status.Cas(StatusStopped, StatusRunning)
 }
 
 // Stop stops the timer.
 func (t *Timer) Stop() {
-	t.status.Set(StatusStopped)
+	t.status.Cas(StatusRunning, StatusStopped)
 }
 
 // Close closes the timer.
 func (t *Timer) Close() {
-	t.status.Set(StatusClosed)
+	if t.status.Set(StatusClosed) != StatusClosed {
+		close(t.done)
+	}
 }
 
 type createEntryInput struct {
@@ -173,7 +179,7 @@ func (t *Timer) createEntry(in createEntryInput) *Entry {
 	var (
 		intervalTicksOfJob = int64(in.Interval / t.options.Interval)
 	)
-	if intervalTicksOfJob == 0 {
+	if intervalTicksOfJob <= 0 {
 		// If the given interval is lesser than the one of the wheel,
 		// then sets it to one tick, which means it will be run in one interval.
 		intervalTicksOfJob = 1

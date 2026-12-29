@@ -118,11 +118,11 @@ func (tree *BTree) Get(key interface{}) (value interface{}) {
 // and its return value will be set to the map with `key`.
 //
 // It returns value with given `key`.
-func (tree *BTree) doSetWithLockCheck(key interface{}, value interface{}) interface{} {
+func (tree *BTree) doSetWithLockCheck(key interface{}, value interface{}) (interface{}, bool) {
 	tree.mu.Lock()
 	defer tree.mu.Unlock()
 	if entry := tree.doSearch(key); entry != nil {
-		return entry.Value
+		return entry.Value, false
 	}
 	if f, ok := value.(func() interface{}); ok {
 		value = f()
@@ -130,14 +130,15 @@ func (tree *BTree) doSetWithLockCheck(key interface{}, value interface{}) interf
 	if value != nil {
 		tree.doSet(key, value)
 	}
-	return value
+	return value, value != nil
 }
 
 // GetOrSet returns the value by key,
 // or sets value with given `value` if it does not exist and then returns this value.
 func (tree *BTree) GetOrSet(key interface{}, value interface{}) interface{} {
 	if v, ok := tree.Search(key); !ok {
-		return tree.doSetWithLockCheck(key, value)
+		result, _ := tree.doSetWithLockCheck(key, value)
+		return result
 	} else {
 		return v
 	}
@@ -148,7 +149,8 @@ func (tree *BTree) GetOrSet(key interface{}, value interface{}) interface{} {
 // and then returns this value.
 func (tree *BTree) GetOrSetFunc(key interface{}, f func() interface{}) interface{} {
 	if v, ok := tree.Search(key); !ok {
-		return tree.doSetWithLockCheck(key, f())
+		result, _ := tree.doSetWithLockCheck(key, f())
+		return result
 	} else {
 		return v
 	}
@@ -162,7 +164,8 @@ func (tree *BTree) GetOrSetFunc(key interface{}, f func() interface{}) interface
 // with mutex.Lock of the hash map.
 func (tree *BTree) GetOrSetFuncLock(key interface{}, f func() interface{}) interface{} {
 	if v, ok := tree.Search(key); !ok {
-		return tree.doSetWithLockCheck(key, f)
+		result, _ := tree.doSetWithLockCheck(key, f)
+		return result
 	} else {
 		return v
 	}
@@ -196,8 +199,8 @@ func (tree *BTree) GetVarOrSetFuncLock(key interface{}, f func() interface{}) *g
 // It returns false if `key` exists, and `value` would be ignored.
 func (tree *BTree) SetIfNotExist(key interface{}, value interface{}) bool {
 	if !tree.Contains(key) {
-		tree.doSetWithLockCheck(key, value)
-		return true
+		_, inserted := tree.doSetWithLockCheck(key, value)
+		return inserted
 	}
 	return false
 }
@@ -206,8 +209,8 @@ func (tree *BTree) SetIfNotExist(key interface{}, value interface{}) bool {
 // It returns false if `key` exists, and `value` would be ignored.
 func (tree *BTree) SetIfNotExistFunc(key interface{}, f func() interface{}) bool {
 	if !tree.Contains(key) {
-		tree.doSetWithLockCheck(key, f())
-		return true
+		_, inserted := tree.doSetWithLockCheck(key, f())
+		return inserted
 	}
 	return false
 }
@@ -219,8 +222,8 @@ func (tree *BTree) SetIfNotExistFunc(key interface{}, f func() interface{}) bool
 // it executes function `f` with mutex.Lock of the hash map.
 func (tree *BTree) SetIfNotExistFuncLock(key interface{}, f func() interface{}) bool {
 	if !tree.Contains(key) {
-		tree.doSetWithLockCheck(key, f)
-		return true
+		_, inserted := tree.doSetWithLockCheck(key, f)
+		return inserted
 	}
 	return false
 }
@@ -575,12 +578,8 @@ func (tree *BTree) output(buffer *bytes.Buffer, node *BTreeNode, level int, isTa
 			tree.output(buffer, node.Children[e], level+1, true)
 		}
 		if e < len(node.Entries) {
-			if _, err := buffer.WriteString(strings.Repeat("    ", level)); err != nil {
-				//intlog.Errorf(context.TODO(), `%+v`, err)
-			}
-			if _, err := buffer.WriteString(fmt.Sprintf("%v", node.Entries[e].Key) + "\n"); err != nil {
-				//intlog.Errorf(context.TODO(), `%+v`, err)
-			}
+			buffer.WriteString(strings.Repeat("    ", level))
+			buffer.WriteString(fmt.Sprintf("%v", node.Entries[e].Key) + "\n")
 		}
 	}
 }

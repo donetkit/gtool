@@ -45,6 +45,9 @@ func OriginTypeAndKind(value interface{}) (out OriginTypeAndKindOutput) {
 		out.InputType = reflectType
 	} else {
 		if reflectValue, ok := value.(reflect.Value); ok {
+			if !reflectValue.IsValid() {
+				return
+			}
 			out.InputType = reflectValue.Type()
 		} else {
 			out.InputType = reflect.TypeOf(value)

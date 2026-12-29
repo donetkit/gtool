@@ -8,12 +8,12 @@
 //
 // This package is designed for management for millions of timing jobs. The differences
 // between gtimer and gcron are as follows:
-// 1. package gcron is implemented based on package gtimer.
-// 2. gtimer is designed for high performance and for millions of timing jobs.
-// 3. gcron supports configuration pattern grammar like linux crontab, which is more manually
-//    readable.
-// 4. gtimer's benchmark OP is measured in nanoseconds, and gcron's benchmark OP is measured
-//    in microseconds.
+//  1. package gcron is implemented based on package gtimer.
+//  2. gtimer is designed for high performance and for millions of timing jobs.
+//  3. gcron supports configuration pattern grammar like linux crontab, which is more manually
+//     readable.
+//  4. gtimer's benchmark OP is measured in nanoseconds, and gcron's benchmark OP is measured
+//     in microseconds.
 //
 // ALSO VERY NOTE the common delay of the timer: https://github.com/golang/go/issues/14410
 package gtimer
@@ -33,6 +33,7 @@ import (
 // Timer is the timer manager, which uses ticks to calculate the timing interval.
 type Timer struct {
 	mu      sync.RWMutex
+	done    chan struct{}
 	queue   *priorityQueue // queue is a priority queue based on heap structure.
 	status  *gtype.Int     // status is the current timer status.
 	ticks   *gtype.Int64   // ticks is the proceeded interval number by the timer.

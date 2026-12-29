@@ -115,14 +115,15 @@ func Shuffle(str string) string {
 // HideStr replaces part of the string `str` to `hide` by `percentage` from the `middle`.
 // It considers parameter `str` as unicode string.
 func HideStr(str string, percent int, hide string) string {
-	array := strings.Split(str, "@")
+	percent = max(0, min(percent, 100))
+	array := strings.SplitN(str, "@", 2)
 	if len(array) > 1 {
 		str = array[0]
 	}
 	var (
 		rs       = []rune(str)
 		length   = len(rs)
-		mid      = math.Floor(float64(length / 2))
+		mid      = float64(length / 2)
 		hideLen  = int(math.Floor(float64(length) * (float64(percent) / 100)))
 		start    = int(mid - math.Floor(float64(hideLen)/2))
 		hideStr  = []rune("")
@@ -187,9 +188,8 @@ func WordWrap(str string, width int, br string) string {
 		wordBuf, spaceBuf bytes.Buffer
 		init              = make([]byte, 0, len(str))
 		buf               = bytes.NewBuffer(init)
-		strRunes          = []rune(str)
 	)
-	for _, char := range strRunes {
+	for _, char := range str {
 		switch {
 		case char == '\n':
 			if wordBuf.Len() == 0 {

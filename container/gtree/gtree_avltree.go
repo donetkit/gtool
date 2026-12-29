@@ -121,11 +121,11 @@ func (tree *AVLTree) Get(key interface{}) (value interface{}) {
 // and its return value will be set to the map with `key`.
 //
 // It returns value with given `key`.
-func (tree *AVLTree) doSetWithLockCheck(key interface{}, value interface{}) interface{} {
+func (tree *AVLTree) doSetWithLockCheck(key interface{}, value interface{}) (interface{}, bool) {
 	tree.mu.Lock()
 	defer tree.mu.Unlock()
 	if node, found := tree.doSearch(key); found {
-		return node.Value
+		return node.Value, false
 	}
 	if f, ok := value.(func() interface{}); ok {
 		value = f()
@@ -133,14 +133,15 @@ func (tree *AVLTree) doSetWithLockCheck(key interface{}, value interface{}) inte
 	if value != nil {
 		tree.put(key, value, nil, &tree.root)
 	}
-	return value
+	return value, value != nil
 }
 
 // GetOrSet returns the value by key,
 // or sets value with given `value` if it does not exist and then returns this value.
 func (tree *AVLTree) GetOrSet(key interface{}, value interface{}) interface{} {
 	if v, ok := tree.Search(key); !ok {
-		return tree.doSetWithLockCheck(key, value)
+		result, _ := tree.doSetWithLockCheck(key, value)
+		return result
 	} else {
 		return v
 	}
@@ -151,7 +152,8 @@ func (tree *AVLTree) GetOrSet(key interface{}, value interface{}) interface{} {
 // and then returns this value.
 func (tree *AVLTree) GetOrSetFunc(key interface{}, f func() interface{}) interface{} {
 	if v, ok := tree.Search(key); !ok {
-		return tree.doSetWithLockCheck(key, f())
+		result, _ := tree.doSetWithLockCheck(key, f())
+		return result
 	} else {
 		return v
 	}
@@ -165,7 +167,8 @@ func (tree *AVLTree) GetOrSetFunc(key interface{}, f func() interface{}) interfa
 // with mutex.Lock of the hash map.
 func (tree *AVLTree) GetOrSetFuncLock(key interface{}, f func() interface{}) interface{} {
 	if v, ok := tree.Search(key); !ok {
-		return tree.doSetWithLockCheck(key, f)
+		result, _ := tree.doSetWithLockCheck(key, f)
+		return result
 	} else {
 		return v
 	}
@@ -199,8 +202,8 @@ func (tree *AVLTree) GetVarOrSetFuncLock(key interface{}, f func() interface{}) 
 // It returns false if `key` exists, and `value` would be ignored.
 func (tree *AVLTree) SetIfNotExist(key interface{}, value interface{}) bool {
 	if !tree.Contains(key) {
-		tree.doSetWithLockCheck(key, value)
-		return true
+		_, inserted := tree.doSetWithLockCheck(key, value)
+		return inserted
 	}
 	return false
 }
@@ -209,8 +212,8 @@ func (tree *AVLTree) SetIfNotExist(key interface{}, value interface{}) bool {
 // It returns false if `key` exists, and `value` would be ignored.
 func (tree *AVLTree) SetIfNotExistFunc(key interface{}, f func() interface{}) bool {
 	if !tree.Contains(key) {
-		tree.doSetWithLockCheck(key, f())
-		return true
+		_, inserted := tree.doSetWithLockCheck(key, f())
+		return inserted
 	}
 	return false
 }
@@ -222,8 +225,8 @@ func (tree *AVLTree) SetIfNotExistFunc(key interface{}, f func() interface{}) bo
 // it executes function `f` with mutex.Lock of the hash map.
 func (tree *AVLTree) SetIfNotExistFuncLock(key interface{}, f func() interface{}) bool {
 	if !tree.Contains(key) {
-		tree.doSetWithLockCheck(key, f)
-		return true
+		_, inserted := tree.doSetWithLockCheck(key, f)
+		return inserted
 	}
 	return false
 }
@@ -294,7 +297,7 @@ func (tree *AVLTree) Left() *AVLTreeNode {
 	tree.mu.RLock()
 	defer tree.mu.RUnlock()
 	node := tree.bottom(0)
-	if tree.mu.IsSafe() {
+	if node != nil && tree.mu.IsSafe() {
 		return &AVLTreeNode{
 			Key:   node.Key,
 			Value: node.Value,
@@ -309,7 +312,7 @@ func (tree *AVLTree) Right() *AVLTreeNode {
 	tree.mu.RLock()
 	defer tree.mu.RUnlock()
 	node := tree.bottom(1)
-	if tree.mu.IsSafe() {
+	if node != nil && tree.mu.IsSafe() {
 		return &AVLTreeNode{
 			Key:   node.Key,
 			Value: node.Value,
@@ -442,20 +445,21 @@ func (tree *AVLTree) MapStrAny() map[string]interface{} {
 //
 // If the type of value is different with key, you pass the new `comparator`.
 func (tree *AVLTree) Flip(comparator ...func(v1, v2 interface{}) int) {
+	tree.mu.Lock()
+	defer tree.mu.Unlock()
 	t := (*AVLTree)(nil)
 	if len(comparator) > 0 {
 		t = NewAVLTree(comparator[0], tree.mu.IsSafe())
 	} else {
 		t = NewAVLTree(tree.comparator, tree.mu.IsSafe())
 	}
-	tree.IteratorAsc(func(key, value interface{}) bool {
+	tree.doIteratorAsc(tree.bottom(0), func(key, value interface{}) bool {
 		t.put(value, key, nil, &t.root)
 		return true
 	})
-	tree.mu.Lock()
+	tree.comparator = t.comparator
 	tree.root = t.root
 	tree.size = t.size
-	tree.mu.Unlock()
 }
 
 // Iterator is alias of IteratorAsc.

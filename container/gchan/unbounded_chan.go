@@ -52,18 +52,18 @@ func NewUnboundedChanSize[T any](ctx context.Context, initInCapacity, initOutCap
 
 func process[T any](ctx context.Context, in, out chan T, ch *UnboundedChan[T]) {
 	defer close(out)
+	defer func() { ch.buffer = nil; atomic.StoreInt64(&ch.bufCount, 0) }()
 	drain := func() {
 		for !ch.buffer.IsEmpty() {
 			select {
-			case out <- ch.buffer.Pop():
+			case out <- ch.buffer.Peek():
+				ch.buffer.Pop()
 				atomic.AddInt64(&ch.bufCount, -1)
 			case <-ctx.Done():
 				return
 			}
 		}
 
-		ch.buffer.Reset()
-		atomic.StoreInt64(&ch.bufCount, 0)
 	}
 	for {
 		select {

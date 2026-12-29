@@ -8,7 +8,6 @@ package utils
 
 import (
 	"io"
-	"io/ioutil"
 
 	"github.com/donetkit/gtool/errors/gerror"
 )
@@ -34,12 +33,13 @@ func NewReadCloser(content []byte, repeatable bool) io.ReadCloser {
 // NewReadCloserWithReadCloser creates and returns a RepeatReadCloser object
 // with given io.ReadCloser.
 func NewReadCloserWithReadCloser(r io.ReadCloser, repeatable bool) (io.ReadCloser, error) {
-	content, err := ioutil.ReadAll(r)
+	defer r.Close()
+	content, err := io.ReadAll(r)
 	if err != nil {
-		err = gerror.Wrapf(err, `ioutil.ReadAll failed`)
+		err = gerror.Wrapf(err, `io.ReadAll failed`)
 		return nil, err
 	}
-	defer r.Close()
+
 	return &ReadCloser{
 		content:    content,
 		repeatable: repeatable,

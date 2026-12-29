@@ -8,7 +8,7 @@ package gfile
 
 import (
 	"io"
-	"io/ioutil"
+
 	"os"
 	"path/filepath"
 
@@ -59,6 +59,13 @@ func CopyFile(src, dst string) (err error) {
 			err = gerror.Wrapf(e, `file close failed for "%s"`, src)
 		}
 	}()
+	source, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if target, e := os.Stat(dst); e == nil && os.SameFile(source, target) {
+		return nil
+	}
 	out, err := Create(dst)
 	if err != nil {
 		return
@@ -106,13 +113,28 @@ func CopyDir(src string, dst string) (err error) {
 	if !si.IsDir() {
 		return gerror.NewCode(gcode.CodeInvalidParameter, "source is not a directory")
 	}
+	abs, err := filepath.Abs(dst)
+	if err != nil {
+		return err
+	}
+	for parent := abs; ; parent = filepath.Dir(parent) {
+		if info, e := os.Stat(parent); e == nil && os.SameFile(si, info) {
+			if parent == abs {
+				return nil
+			}
+			return gerror.NewCode(gcode.CodeInvalidParameter, "destination is inside source directory")
+		}
+		if filepath.Dir(parent) == parent {
+			break
+		}
+	}
 	if !Exists(dst) {
 		if err = os.MkdirAll(dst, DefaultPermCopy); err != nil {
 			err = gerror.Wrapf(err, `create directory failed for path "%s", perm "%s"`, dst, DefaultPermCopy)
 			return
 		}
 	}
-	entries, err := ioutil.ReadDir(src)
+	entries, err := os.ReadDir(src)
 	if err != nil {
 		err = gerror.Wrapf(err, `read directory failed for path "%s"`, src)
 		return
@@ -126,7 +148,7 @@ func CopyDir(src string, dst string) (err error) {
 			}
 		} else {
 			// Skip symlinks.
-			if entry.Mode()&os.ModeSymlink != 0 {
+			if entry.Type()&os.ModeSymlink != 0 {
 				continue
 			}
 			if err = CopyFile(srcPath, dstPath); err != nil {

@@ -295,69 +295,42 @@ func (set *StrSet) IsSubsetOf(other *StrSet) bool {
 // Which means, all the items in `newSet` are in `set` or in `other`.
 func (set *StrSet) Union(others ...*StrSet) (newSet *StrSet) {
 	newSet = NewStrSet()
-	set.mu.RLock()
-	defer set.mu.RUnlock()
-	for _, other := range others {
-		if set != other {
-			other.mu.RLock()
-		}
-		for k, v := range set.data {
-			newSet.data[k] = v
-		}
-		if set != other {
-			for k, v := range other.data {
-				newSet.data[k] = v
-			}
-		}
-		if set != other {
-			other.mu.RUnlock()
-		}
-	}
-
-	return
+	newSet.Add(set.Slice()...)
+	return newSet.Merge(others...)
 }
 
 // Diff returns a new set which is the difference set from `set` to `other`.
 // Which means, all the items in `newSet` are in `set` but not in `other`.
 func (set *StrSet) Diff(others ...*StrSet) (newSet *StrSet) {
 	newSet = NewStrSet()
-	set.mu.RLock()
-	defer set.mu.RUnlock()
+	newSet.Add(set.Slice()...)
 	for _, other := range others {
-		if set == other {
-			continue
-		}
 		other.mu.RLock()
-		for k, v := range set.data {
-			if _, ok := other.data[k]; !ok {
-				newSet.data[k] = v
+		for k := range newSet.data {
+			if _, ok := other.data[k]; ok {
+				delete(newSet.data, k)
 			}
 		}
 		other.mu.RUnlock()
 	}
-	return
+	return newSet
 }
 
 // Intersect returns a new set which is the intersection from `set` to `other`.
 // Which means, all the items in `newSet` are in `set` and also in `other`.
 func (set *StrSet) Intersect(others ...*StrSet) (newSet *StrSet) {
 	newSet = NewStrSet()
-	set.mu.RLock()
-	defer set.mu.RUnlock()
+	newSet.Add(set.Slice()...)
 	for _, other := range others {
-		if set != other {
-			other.mu.RLock()
-		}
-		for k, v := range set.data {
-			if _, ok := other.data[k]; ok {
-				newSet.data[k] = v
+		other.mu.RLock()
+		for k := range newSet.data {
+			if _, ok := other.data[k]; !ok {
+				delete(newSet.data, k)
 			}
 		}
-		if set != other {
-			other.mu.RUnlock()
-		}
+		other.mu.RUnlock()
 	}
-	return
+	return newSet
 }
 
 // Complement returns a new set which is the complement from `set` to `full`.
@@ -383,17 +356,9 @@ func (set *StrSet) Complement(full *StrSet) (newSet *StrSet) {
 
 // Merge adds items from `others` sets into `set`.
 func (set *StrSet) Merge(others ...*StrSet) *StrSet {
-	set.mu.Lock()
-	defer set.mu.Unlock()
 	for _, other := range others {
 		if set != other {
-			other.mu.RLock()
-		}
-		for k, v := range other.data {
-			set.data[k] = v
-		}
-		if set != other {
-			other.mu.RUnlock()
+			set.Add(other.Slice()...)
 		}
 	}
 	return set

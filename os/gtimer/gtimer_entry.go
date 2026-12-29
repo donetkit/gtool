@@ -58,9 +58,7 @@ func (entry *Entry) Run() {
 					return
 				}
 			}
-			if entry.Status() == StatusRunning {
-				entry.SetStatus(StatusReady)
-			}
+			entry.status.Cas(StatusRunning, StatusReady)
 		}()
 		entry.job(entry.ctx)
 	}()

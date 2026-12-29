@@ -9,7 +9,7 @@ package gfile
 import (
 	"bufio"
 	"io"
-	"io/ioutil"
+
 	"os"
 
 	"github.com/donetkit/gtool/errors/gerror"
@@ -29,7 +29,7 @@ func GetContents(path string) string {
 // GetBytes returns the file content of `path` as []byte.
 // It returns nil if it fails reading.
 func GetBytes(path string) []byte {
-	data, err := ioutil.ReadFile(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
@@ -152,6 +152,9 @@ func GetBytesTilCharByPath(path string, char byte, start int64) ([]byte, int64) 
 // Note: Returned value does not contain the character of the last position, which means
 // it returns content range as [start, end).
 func GetBytesByTwoOffsets(reader io.ReaderAt, start int64, end int64) []byte {
+	if start < 0 || end < start {
+		return nil
+	}
 	buffer := make([]byte, end-start)
 	if _, err := reader.ReadAt(buffer, start); err != nil {
 		return nil
@@ -189,7 +192,7 @@ func ReadLines(file string, callback func(text string) error) error {
 			return err
 		}
 	}
-	return nil
+	return scanner.Err()
 }
 
 // ReadLinesBytes reads file content line by line, which is passed to the callback function `callback` as []byte.
@@ -210,5 +213,5 @@ func ReadLinesBytes(file string, callback func(bytes []byte) error) error {
 			return err
 		}
 	}
-	return nil
+	return scanner.Err()
 }

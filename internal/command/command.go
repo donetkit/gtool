@@ -95,7 +95,7 @@ func ContainsOpt(name string) bool {
 // GetArg returns the argument at `index`.
 func GetArg(index int, def ...string) string {
 	Init()
-	if index < len(defaultParsedArgs) {
+	if index >= 0 && index < len(defaultParsedArgs) {
 		return defaultParsedArgs[index]
 	}
 	if len(def) > 0 {

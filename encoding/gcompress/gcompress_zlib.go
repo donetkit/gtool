@@ -51,6 +51,7 @@ func UnZlib(data []byte) ([]byte, error) {
 		err = gerror.Wrapf(err, `zlib.NewReader failed`)
 		return nil, err
 	}
+	defer zlibReader.Close()
 	if _, err = io.Copy(&out, zlibReader); err != nil {
 		err = gerror.Wrapf(err, `io.Copy failed`)
 		return nil, err

@@ -37,6 +37,7 @@ func (h *priorityQueueHeap) Pop() interface{} {
 		return nil
 	}
 	item := h.array[length-1]
+	h.array[length-1] = priorityQueueItem{}
 	h.array = h.array[0 : length-1]
 	return item
 }
